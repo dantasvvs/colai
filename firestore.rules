@@ -1,0 +1,754 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model — Cola Aí
+    // ===============================================================
+    //
+    // Collection: users/{uid}
+    //   - apelido: string (required, 1..30, no links/HTML)
+    //   - emoji: string (required, 1..16, no links/HTML)
+    //   - cor: string (required, 4..16, no links/HTML)
+    //   - idadeConfirmadaEm: timestamp (required, == request.time on create, immutable)
+    //   - criadoEm: timestamp (required, == request.time on create, immutable)
+    //   - turmaIds: list<string> (required, <= 5 items, each 1..128 chars)
+    //
+    // Collection: turmas/{turmaId}
+    //   - nome: string (required, 2..50, no links/HTML)
+    //   - emoji: string (required, 1..16, no links/HTML)
+    //   - donoUid: string (required, 1..128, == auth.uid on create)
+    //   - membrosCount: int (required, 0..15, == 1 on create)
+    //   - criadoEm: timestamp (required, == request.time on create, immutable)
+    //
+    // Subcollection: turmas/{turmaId}/membros/{uid}
+    //   - papel: string (required, 'dono' | 'membro')
+    //   - entrouEm: timestamp (required, == request.time on create, immutable)
+    //   - apelido: string (required, 1..30, no links/HTML)
+    //   - emoji: string (required, 1..16, no links/HTML)
+    //   - cor: string (required, 4..16, no links/HTML)
+    //   - vistoEm: timestamp | null (optional)
+    //   - conviteToken: string | null (optional for dono, required >= 32 chars on invite join, immutable)
+    //
+    // Collection: convites/{token} (token.size() >= 32)
+    //   - turmaId: string (required, 1..128, immutable)
+    //   - criadoPor: string (required, 1..128, == auth.uid on create, immutable)
+    //   - expiraEm: timestamp (required, > request.time && <= request.time + 8d on create, immutable)
+    //   - usosMax: int (required, 1..15, immutable)
+    //   - usos: int (required, 0 on create, incremented +1 on valid join)
+    //   - revogado: bool (required, false on create, owner can set true)
+    //
+    // Subcollection: turmas/{turmaId}/cartas/{uid}
+    //   - apelidoDeGuerra: string (required, 1..40, no links/HTML)
+    //   - posicao: string (required, 0..40, no links/HTML)
+    //   - superpoderes: list<string> (required, <= 3 items, each 1..40, no links/HTML)
+    //   - fraquezaFofa: string (required, 0..100, no links/HTML)
+    //   - fraseDeEfeito: string (required, 0..140, no links/HTML)
+    //   - moldura: string (required, 'uva'|'limao'|'chiclete'|'turquesa'|'ceu')
+    //   - atualizadoEm: timestamp (required, == request.time)
+    //
+    // Subcollection: turmas/{turmaId}/cartas/{uid}/selos/{seloId}
+    //   - seloId format: {deUid}_{catalogoId}
+    //   - catalogoId: string (required, one of 40 fixed catalog IDs)
+    //   - deUid: string (required, == auth.uid on create)
+    //   - deApelido: string (required, 1..30, no links/HTML)
+    //   - escondido: bool (required, false on create; only recipient uid may toggle)
+    //   - criadoEm: timestamp (required, == request.time on create)
+    //
+    // Subcollection: turmas/{turmaId}/temporadas/{id}
+    //   - nome: string (required, 1..50, no links/HTML)
+    //   - emoji: string (required, 1..16, no links/HTML)
+    //   - inicio: timestamp | string (required, date string 4..32 if string)
+    //   - fim: timestamp | string | null (optional, date string 4..32 if string)
+    //
+    // Subcollection: turmas/{turmaId}/momentos/{id}
+    //   - titulo: string (required, 1..60, no links/HTML)
+    //   - data: timestamp | string (required, date string 4..32 if string)
+    //   - tags: list<string> (required, 1..9 items, subset of 9 allowed tags)
+    //   - descricao: string (required, 0..500, no links/HTML)
+    //   - pessoas: list<string> (required, <= 15 UIDs)
+    //   - temporadaId: string | null (optional, 1..128 if string)
+    //   - autorUid: string (required, == auth.uid on create, immutable)
+    //   - criadoEm: timestamp (required, == request.time on create, immutable)
+    //
+    // Subcollection: turmas/{turmaId}/momentos/{id}/votos/{uid}
+    //   - nivel: string (required, 'epico' | 'lendario')
+    //   - criadoEm: timestamp (required, == request.time)
+    //
+    // Subcollection: turmas/{turmaId}/girias/{id}
+    //   - termo: string (required, 1..50, no links/HTML)
+    //   - significado: string (required, 1..300, no links/HTML)
+    //   - origem: string | null (optional, 0..200, no links/HTML)
+    //   - exemplo: string | null (optional, 0..200, no links/HTML)
+    //   - origemMomentoId: string | null (optional, 0..128, no links/HTML)
+    //   - autorUid: string (required, == auth.uid on create, immutable)
+    //   - criadoEm: timestamp (required, == request.time on create, immutable)
+    //
+    // Subcollection: turmas/{turmaId}/girias/{id}/votos/{uid}
+    //   - criadoEm: timestamp (required, == request.time)
+    //
+    // Subcollection: turmas/{turmaId}/capsulas/{id}
+    //   - autorUid: string (required, == auth.uid on create, immutable)
+    //   - autorApelido: string (required, 1..30, no links/HTML)
+    //   - temporadaId: string | null (optional, 1..128 if string)
+    //   - abreEm: timestamp (required, [request.time + 23h, request.time + 1096d] on create)
+    //   - criadoEm: timestamp (required, == request.time on create, immutable)
+    //
+    // Subcollection: turmas/{turmaId}/capsulas/{id}/conteudo/unico
+    //   - titulo: string (required, 1..60, no links/HTML)
+    //   - corpo: string (required, 1..1000, no links/HTML)
+    //
+    // Subcollection: turmas/{turmaId}/denuncias/{id}
+    //   - alvoCaminho: string (required, 3..200, no links/HTML, no '..')
+    //   - motivo: string (required, 3..300, no links/HTML)
+    //   - deUid: string (required, == auth.uid on create)
+    //   - criadoEm: timestamp (required, == request.time on create)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Core Auth & Path Helpers
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthenticated() {
+      return isSignedIn();
+    }
+
+    function isOwnerUser(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function turmaPath(turmaId) {
+      return /databases/$(database)/documents/turmas/$(turmaId);
+    }
+
+    function memberPath(turmaId, uid) {
+      return /databases/$(database)/documents/turmas/$(turmaId)/membros/$(uid);
+    }
+
+    function convitePath(token) {
+      return /databases/$(database)/documents/convites/$(token);
+    }
+
+    function momentoPath(turmaId, id) {
+      return /databases/$(database)/documents/turmas/$(turmaId)/momentos/$(id);
+    }
+
+    function giriaPath(turmaId, id) {
+      return /databases/$(database)/documents/turmas/$(turmaId)/girias/$(id);
+    }
+
+    function capsulaPath(turmaId, id) {
+      return /databases/$(database)/documents/turmas/$(turmaId)/capsulas/$(id);
+    }
+
+    function isMember(turmaId) {
+      return isSignedIn() && exists(memberPath(turmaId, request.auth.uid));
+    }
+
+    function isOwner(turmaId) {
+      let turma = get(turmaPath(turmaId));
+      return isSignedIn() && turma != null && turma.data.donoUid == request.auth.uid;
+    }
+
+    function hasConfirmedAge(uid) {
+      let userDoc = get(userPath(uid));
+      return userDoc != null && userDoc.data.idadeConfirmadaEm is timestamp;
+    }
+
+    // ===============================================================
+    // Schema, String, List & Immutability Helpers
+    // ===============================================================
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Blocks URLs, URI schemes, HTML tags/angle brackets, and common bare domains across newlines.
+    function hasNoLinksOrHtml(s) {
+      return s is string &&
+        !s.lower().matches("[\\s\\S]*(https?://|ftp://|www\\.|mailto:|javascript:|data:|<|>|\\.(com|net|org|br|io|ly|gg|tv)(/|\\?|\\s|$))[\\s\\S]*");
+    }
+
+    function validCleanString(s, minLen, maxLen) {
+      return s is string &&
+        s.size() >= minLen &&
+        s.size() <= maxLen &&
+        (minLen == 0 || s.trim().size() >= 1) &&
+        hasNoLinksOrHtml(s);
+    }
+
+    function isValidOptionalCleanString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        validCleanString(data[field], minLen, maxLen);
+    }
+
+    function isValidIdItem(item) {
+      return item is string &&
+        item.size() >= 1 &&
+        item.size() <= 128 &&
+        hasNoLinksOrHtml(item);
+    }
+
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp ||
+        (val is string && val.size() >= 4 && val.size() <= 32 && hasNoLinksOrHtml(val));
+    }
+
+    function isValidTurmaIds(arr) {
+      return arr is list &&
+        arr.size() <= 5 &&
+        (arr.size() < 1 || isValidIdItem(arr[0])) &&
+        (arr.size() < 2 || isValidIdItem(arr[1])) &&
+        (arr.size() < 3 || isValidIdItem(arr[2])) &&
+        (arr.size() < 4 || isValidIdItem(arr[3])) &&
+        (arr.size() < 5 || isValidIdItem(arr[4]));
+    }
+
+    function isValidSuperpoderes(arr) {
+      return arr is list &&
+        arr.size() <= 3 &&
+        (arr.size() < 1 || validCleanString(arr[0], 1, 40)) &&
+        (arr.size() < 2 || validCleanString(arr[1], 1, 40)) &&
+        (arr.size() < 3 || validCleanString(arr[2], 1, 40));
+    }
+
+    function isValidPessoas(arr) {
+      return arr is list &&
+        arr.size() <= 15 &&
+        (arr.size() < 1 || isValidIdItem(arr[0])) &&
+        (arr.size() < 2 || isValidIdItem(arr[1])) &&
+        (arr.size() < 3 || isValidIdItem(arr[2])) &&
+        (arr.size() < 4 || isValidIdItem(arr[3])) &&
+        (arr.size() < 5 || isValidIdItem(arr[4])) &&
+        (arr.size() < 6 || isValidIdItem(arr[5])) &&
+        (arr.size() < 7 || isValidIdItem(arr[6])) &&
+        (arr.size() < 8 || isValidIdItem(arr[7])) &&
+        (arr.size() < 9 || isValidIdItem(arr[8])) &&
+        (arr.size() < 10 || isValidIdItem(arr[9])) &&
+        (arr.size() < 11 || isValidIdItem(arr[10])) &&
+        (arr.size() < 12 || isValidIdItem(arr[11])) &&
+        (arr.size() < 13 || isValidIdItem(arr[12])) &&
+        (arr.size() < 14 || isValidIdItem(arr[13])) &&
+        (arr.size() < 15 || isValidIdItem(arr[14]));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, ['apelido', 'emoji', 'cor', 'idadeConfirmadaEm', 'criadoEm', 'turmaIds']) &&
+        hasRequiredFields(data, ['apelido', 'emoji', 'cor', 'idadeConfirmadaEm', 'criadoEm', 'turmaIds']) &&
+        validCleanString(data.apelido, 1, 30) &&
+        validCleanString(data.emoji, 1, 16) &&
+        validCleanString(data.cor, 4, 16) &&
+        data.idadeConfirmadaEm is timestamp &&
+        data.criadoEm is timestamp &&
+        isValidTurmaIds(data.turmaIds);
+    }
+
+    function isValidTurma(data) {
+      return hasOnlyAllowedFields(data, ['nome', 'emoji', 'donoUid', 'membrosCount', 'criadoEm']) &&
+        hasRequiredFields(data, ['nome', 'emoji', 'donoUid', 'membrosCount', 'criadoEm']) &&
+        validCleanString(data.nome, 2, 50) &&
+        validCleanString(data.emoji, 1, 16) &&
+        isValidIdItem(data.donoUid) &&
+        data.membrosCount is int &&
+        data.membrosCount >= 0 &&
+        data.membrosCount <= 15 &&
+        data.criadoEm is timestamp;
+    }
+
+    function isValidMembro(data) {
+      return hasOnlyAllowedFields(data, ['papel', 'entrouEm', 'apelido', 'emoji', 'cor', 'vistoEm', 'conviteToken']) &&
+        hasRequiredFields(data, ['papel', 'entrouEm', 'apelido', 'emoji', 'cor']) &&
+        data.papel in ['dono', 'membro'] &&
+        data.entrouEm is timestamp &&
+        validCleanString(data.apelido, 1, 30) &&
+        validCleanString(data.emoji, 1, 16) &&
+        validCleanString(data.cor, 4, 16) &&
+        (!('vistoEm' in data) || data.vistoEm == null || data.vistoEm is timestamp) &&
+        (!('conviteToken' in data) || data.conviteToken == null ||
+          (data.conviteToken is string && data.conviteToken.size() >= 32 && data.conviteToken.size() <= 128 && hasNoLinksOrHtml(data.conviteToken)));
+    }
+
+    function isValidConvite(data) {
+      return hasOnlyAllowedFields(data, ['turmaId', 'criadoPor', 'expiraEm', 'usosMax', 'usos', 'revogado']) &&
+        hasRequiredFields(data, ['turmaId', 'criadoPor', 'expiraEm', 'usosMax', 'usos', 'revogado']) &&
+        isValidIdItem(data.turmaId) &&
+        isValidIdItem(data.criadoPor) &&
+        data.expiraEm is timestamp &&
+        data.usosMax is int && data.usosMax >= 1 && data.usosMax <= 15 &&
+        data.usos is int && data.usos >= 0 && data.usos <= data.usosMax &&
+        data.revogado is bool;
+    }
+
+    function isValidCarta(data) {
+      return hasOnlyAllowedFields(data, ['apelidoDeGuerra', 'posicao', 'superpoderes', 'fraquezaFofa', 'fraseDeEfeito', 'moldura', 'atualizadoEm']) &&
+        hasRequiredFields(data, ['apelidoDeGuerra', 'posicao', 'superpoderes', 'fraquezaFofa', 'fraseDeEfeito', 'moldura', 'atualizadoEm']) &&
+        validCleanString(data.apelidoDeGuerra, 1, 40) &&
+        validCleanString(data.posicao, 0, 40) &&
+        isValidSuperpoderes(data.superpoderes) &&
+        validCleanString(data.fraquezaFofa, 0, 100) &&
+        validCleanString(data.fraseDeEfeito, 0, 140) &&
+        data.moldura in ['uva', 'limao', 'chiclete', 'turquesa', 'ceu'] &&
+        data.atualizadoEm is timestamp;
+    }
+
+    function isAllowedSeloCatalogo(catalogoId) {
+      return catalogoId in [
+        'rei_da_resenha', 'chega_na_hora', 'atraso_charmoso', 'dj_do_carro', 'mestre_cuca',
+        'fotografo_oficial', 'riso_contagiante', 'ombro_amigo', 'rei_do_trocadilho', 'guru_dos_mapas',
+        'salvador_da_prova', 'energia_infinita', 'calmaria_pura', 'organizador_mor', 'topa_tudo',
+        'especialista_lanche', 'memoria_elefante', 'zero_drama', 'coracao_gigante', 'criador_de_giria',
+        'rainha_do_meme', 'conselheiro_sabio', 'animador_de_fila', 'gambiarra_genial', 'dorminhoco_vip',
+        'cafeinado', 'festeiro_oficial', 'guardiao_dos_segredos', 'detetive_da_turma', 'jogador_caro',
+        'artista_nato', 'colecionador_de_perrengue', 'bom_de_papo', 'protetor_dos_pets', 'nostalgico',
+        'estilo_proprio', 'madrugador', 'bom_humor_matinal', 'parceiro_de_treino', 'lenda_viva'
+      ];
+    }
+
+    function isValidSelo(data) {
+      return hasOnlyAllowedFields(data, ['catalogoId', 'deUid', 'deApelido', 'escondido', 'criadoEm']) &&
+        hasRequiredFields(data, ['catalogoId', 'deUid', 'deApelido', 'escondido', 'criadoEm']) &&
+        isAllowedSeloCatalogo(data.catalogoId) &&
+        isValidIdItem(data.deUid) &&
+        validCleanString(data.deApelido, 1, 30) &&
+        data.escondido is bool &&
+        data.criadoEm is timestamp;
+    }
+
+    function isValidTemporada(data) {
+      return hasOnlyAllowedFields(data, ['nome', 'emoji', 'inicio', 'fim']) &&
+        hasRequiredFields(data, ['nome', 'emoji', 'inicio']) &&
+        validCleanString(data.nome, 1, 50) &&
+        validCleanString(data.emoji, 1, 16) &&
+        isValidDateOrTimestamp(data.inicio) &&
+        (!('fim' in data) || data.fim == null || isValidDateOrTimestamp(data.fim)) &&
+        (!('fim' in data) || !(data.inicio is timestamp && data.fim is timestamp) || data.fim >= data.inicio);
+    }
+
+    function isValidMomento(data) {
+      return hasOnlyAllowedFields(data, ['titulo', 'data', 'tags', 'descricao', 'pessoas', 'temporadaId', 'autorUid', 'criadoEm']) &&
+        hasRequiredFields(data, ['titulo', 'data', 'tags', 'descricao', 'pessoas', 'autorUid', 'criadoEm']) &&
+        validCleanString(data.titulo, 1, 60) &&
+        isValidDateOrTimestamp(data.data) &&
+        data.tags is list &&
+        data.tags.size() >= 1 &&
+        data.tags.size() <= 9 &&
+        data.tags.hasOnly(['rolê', 'viagem', 'jogo', 'estudo', 'festa', 'conquista', 'perrengue', 'comida', 'outra']) &&
+        validCleanString(data.descricao, 0, 500) &&
+        isValidPessoas(data.pessoas) &&
+        isValidOptionalCleanString(data, 'temporadaId', 1, 128) &&
+        isValidIdItem(data.autorUid) &&
+        data.criadoEm is timestamp;
+    }
+
+    function isValidMomentoVoto(data) {
+      return hasOnlyAllowedFields(data, ['nivel', 'criadoEm']) &&
+        hasRequiredFields(data, ['nivel', 'criadoEm']) &&
+        data.nivel in ['epico', 'lendario'] &&
+        data.criadoEm is timestamp;
+    }
+
+    function isValidGiria(data) {
+      return hasOnlyAllowedFields(data, ['termo', 'significado', 'origem', 'exemplo', 'origemMomentoId', 'autorUid', 'criadoEm']) &&
+        hasRequiredFields(data, ['termo', 'significado', 'autorUid', 'criadoEm']) &&
+        validCleanString(data.termo, 1, 50) &&
+        validCleanString(data.significado, 1, 300) &&
+        isValidOptionalCleanString(data, 'origem', 0, 200) &&
+        isValidOptionalCleanString(data, 'exemplo', 0, 200) &&
+        isValidOptionalCleanString(data, 'origemMomentoId', 0, 128) &&
+        isValidIdItem(data.autorUid) &&
+        data.criadoEm is timestamp;
+    }
+
+    function isValidGiriaVoto(data) {
+      return hasOnlyAllowedFields(data, ['criadoEm']) &&
+        hasRequiredFields(data, ['criadoEm']) &&
+        data.criadoEm is timestamp;
+    }
+
+    function isValidCapsula(data) {
+      return hasOnlyAllowedFields(data, ['autorUid', 'autorApelido', 'temporadaId', 'abreEm', 'criadoEm']) &&
+        hasRequiredFields(data, ['autorUid', 'autorApelido', 'abreEm', 'criadoEm']) &&
+        isValidIdItem(data.autorUid) &&
+        validCleanString(data.autorApelido, 1, 30) &&
+        isValidOptionalCleanString(data, 'temporadaId', 1, 128) &&
+        data.abreEm is timestamp &&
+        data.criadoEm is timestamp;
+    }
+
+    function isValidCapsulaConteudo(data) {
+      return hasOnlyAllowedFields(data, ['titulo', 'corpo']) &&
+        hasRequiredFields(data, ['titulo', 'corpo']) &&
+        validCleanString(data.titulo, 1, 60) &&
+        validCleanString(data.corpo, 1, 1000);
+    }
+
+    function isValidDenuncia(data) {
+      return hasOnlyAllowedFields(data, ['alvoCaminho', 'motivo', 'deUid', 'criadoEm']) &&
+        hasRequiredFields(data, ['alvoCaminho', 'motivo', 'deUid', 'criadoEm']) &&
+        validCleanString(data.alvoCaminho, 3, 200) &&
+        !data.alvoCaminho.matches('[\\s\\S]*\\.\\.[\\s\\S]*') &&
+        validCleanString(data.motivo, 3, 300) &&
+        isValidIdItem(data.deUid) &&
+        data.criadoEm is timestamp;
+    }
+
+    // ===============================================================
+    // Complex Transition Helpers
+    // ===============================================================
+
+    function canJoinByConvite(turmaId, uid, token) {
+      let convite = get(convitePath(token));
+      let conviteAfter = getAfter(convitePath(token));
+      let turma = get(turmaPath(turmaId));
+      let turmaAfter = getAfter(turmaPath(turmaId));
+      return hasConfirmedAge(uid) &&
+        request.resource.data.papel == 'membro' &&
+        convite != null &&
+        convite.data.turmaId == turmaId &&
+        convite.data.revogado == false &&
+        request.time < convite.data.expiraEm &&
+        convite.data.usos < convite.data.usosMax &&
+        conviteAfter != null &&
+        conviteAfter.data.usos == convite.data.usos + 1 &&
+        turma != null &&
+        turmaAfter != null &&
+        turmaAfter.data.membrosCount == turma.data.membrosCount + 1 &&
+        turmaAfter.data.membrosCount <= 15;
+    }
+
+    function canCreateAsTurmaCreator(turmaId, uid) {
+      let turmaAfter = getAfter(turmaPath(turmaId));
+      return hasConfirmedAge(uid) &&
+        request.resource.data.papel == 'dono' &&
+        (!('conviteToken' in request.resource.data) || request.resource.data.conviteToken == null) &&
+        turmaAfter != null &&
+        turmaAfter.data.donoUid == uid &&
+        turmaAfter.data.membrosCount == 1;
+    }
+
+    function canReadCapsulaConteudo(turmaId, id) {
+      let capsula = get(capsulaPath(turmaId, id));
+      return isMember(turmaId) &&
+        capsula != null &&
+        (capsula.data.autorUid == request.auth.uid || request.time >= capsula.data.abreEm);
+    }
+
+    function canCreateCapsulaConteudo(turmaId, id) {
+      let capsulaAfter = getAfter(capsulaPath(turmaId, id));
+      return isMember(turmaId) &&
+        capsulaAfter != null &&
+        capsulaAfter.data.autorUid == request.auth.uid &&
+        request.time < capsulaAfter.data.abreEm;
+    }
+
+    function canWriteCapsulaConteudoBeforeOpen(turmaId, id) {
+      let capsula = get(capsulaPath(turmaId, id));
+      return isMember(turmaId) &&
+        capsula != null &&
+        capsula.data.autorUid == request.auth.uid &&
+        request.time < capsula.data.abreEm;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read: if isOwnerUser(uid);
+      allow create: if isOwnerUser(uid) &&
+        isValidUser(request.resource.data) &&
+        request.resource.data.idadeConfirmadaEm == request.time &&
+        request.resource.data.criadoEm == request.time;
+      allow update: if isOwnerUser(uid) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['idadeConfirmadaEm', 'criadoEm']);
+      allow delete: if isOwnerUser(uid);
+    }
+
+    match /convites/{token} {
+      allow list: if false;
+      allow get: if isSignedIn();
+      allow create: if isSignedIn() &&
+        token.size() >= 32 &&
+        token.size() <= 128 &&
+        isValidConvite(request.resource.data) &&
+        isOwner(request.resource.data.turmaId) &&
+        request.resource.data.criadoPor == request.auth.uid &&
+        request.resource.data.usos == 0 &&
+        request.resource.data.revogado == false &&
+        request.resource.data.expiraEm > request.time &&
+        request.resource.data.expiraEm <= request.time + duration.value(8, 'd');
+      allow update: if isSignedIn() &&
+        isValidConvite(request.resource.data) &&
+        (
+          (
+            isOwner(resource.data.turmaId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revogado']) &&
+            request.resource.data.revogado == true
+          ) ||
+          (
+            hasConfirmedAge(request.auth.uid) &&
+            resource.data.revogado == false &&
+            request.time < resource.data.expiraEm &&
+            resource.data.usos < resource.data.usosMax &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usos']) &&
+            request.resource.data.usos == resource.data.usos + 1 &&
+            !exists(memberPath(resource.data.turmaId, request.auth.uid)) &&
+            existsAfter(memberPath(resource.data.turmaId, request.auth.uid))
+          )
+        );
+      allow delete: if isOwner(resource.data.turmaId);
+    }
+
+    match /turmas/{turmaId} {
+      allow list: if false;
+      allow get: if isMember(turmaId);
+      allow create: if isSignedIn() &&
+        hasConfirmedAge(request.auth.uid) &&
+        isValidTurma(request.resource.data) &&
+        request.resource.data.donoUid == request.auth.uid &&
+        request.resource.data.membrosCount == 1 &&
+        request.resource.data.criadoEm == request.time;
+      allow update: if isSignedIn() &&
+        isValidTurma(request.resource.data) &&
+        areImmutableFieldsUnchanged(['criadoEm']) &&
+        (
+          (
+            resource.data.donoUid == request.auth.uid &&
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome', 'emoji']) ||
+              (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['donoUid']) &&
+                exists(memberPath(turmaId, request.resource.data.donoUid))
+              ) ||
+              (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membrosCount']) &&
+                request.resource.data.membrosCount == resource.data.membrosCount - 1 &&
+                request.resource.data.membrosCount >= 0
+              )
+            )
+          ) ||
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membrosCount']) &&
+            request.resource.data.membrosCount == resource.data.membrosCount + 1 &&
+            request.resource.data.membrosCount <= 15 &&
+            !exists(memberPath(turmaId, request.auth.uid)) &&
+            existsAfter(memberPath(turmaId, request.auth.uid))
+          ) ||
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membrosCount']) &&
+            request.resource.data.membrosCount == resource.data.membrosCount - 1 &&
+            request.resource.data.membrosCount >= 0 &&
+            exists(memberPath(turmaId, request.auth.uid)) &&
+            !existsAfter(memberPath(turmaId, request.auth.uid))
+          )
+        );
+      allow delete: if isSignedIn() && resource.data.donoUid == request.auth.uid;
+
+      match /membros/{uid} {
+        allow read: if isMember(turmaId);
+        allow create: if isOwnerUser(uid) &&
+          isValidMembro(request.resource.data) &&
+          request.resource.data.entrouEm == request.time &&
+          (
+            canCreateAsTurmaCreator(turmaId, uid) ||
+            (
+              'conviteToken' in request.resource.data &&
+              request.resource.data.conviteToken is string &&
+              request.resource.data.conviteToken.size() >= 32 &&
+              canJoinByConvite(turmaId, uid, request.resource.data.conviteToken)
+            )
+          );
+        allow update: if isSignedIn() &&
+          isValidMembro(request.resource.data) &&
+          (
+            (
+              request.auth.uid == uid &&
+              isMember(turmaId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['apelido', 'emoji', 'cor', 'vistoEm']) &&
+              areImmutableFieldsUnchanged(['papel', 'entrouEm', 'conviteToken'])
+            ) ||
+            (
+              isOwner(turmaId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['papel']) &&
+              request.resource.data.papel in ['dono', 'membro']
+            )
+          );
+        allow delete: if isSignedIn() && (request.auth.uid == uid || isOwner(turmaId));
+      }
+
+      match /cartas/{uid} {
+        allow read: if isMember(turmaId);
+        allow create, update: if isMember(turmaId) &&
+          request.auth.uid == uid &&
+          isValidCarta(request.resource.data) &&
+          request.resource.data.atualizadoEm == request.time;
+        allow delete: if isMember(turmaId) &&
+          (request.auth.uid == uid || isOwner(turmaId));
+
+        match /selos/{seloId} {
+          allow read: if isMember(turmaId) &&
+            (resource.data.escondido == false || request.auth.uid == uid || request.auth.uid == resource.data.deUid);
+          allow create: if isMember(turmaId) &&
+            request.auth.uid != uid &&
+            isValidSelo(request.resource.data) &&
+            request.resource.data.deUid == request.auth.uid &&
+            seloId == request.auth.uid + '_' + request.resource.data.catalogoId &&
+            request.resource.data.escondido == false &&
+            request.resource.data.criadoEm == request.time;
+          allow update: if isMember(turmaId) &&
+            request.auth.uid == uid &&
+            isValidSelo(request.resource.data) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['escondido']) &&
+            areImmutableFieldsUnchanged(['catalogoId', 'deUid', 'deApelido', 'criadoEm']);
+          allow delete: if isMember(turmaId) &&
+            (request.auth.uid == resource.data.deUid || request.auth.uid == uid || isOwner(turmaId));
+        }
+      }
+
+      match /temporadas/{id} {
+        allow read: if isMember(turmaId);
+        allow create, update: if isMember(turmaId) &&
+          isValidTemporada(request.resource.data);
+        allow delete: if isOwner(turmaId);
+      }
+
+      match /momentos/{id} {
+        allow read: if isMember(turmaId);
+        allow create: if isMember(turmaId) &&
+          isValidMomento(request.resource.data) &&
+          request.resource.data.autorUid == request.auth.uid &&
+          request.resource.data.criadoEm == request.time;
+        allow update: if isMember(turmaId) &&
+          isValidMomento(request.resource.data) &&
+          areImmutableFieldsUnchanged(['autorUid', 'criadoEm']) &&
+          (
+            (request.auth.uid == resource.data.autorUid || isOwner(turmaId)) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pessoas']) &&
+              (request.auth.uid in resource.data.pessoas) &&
+              !(request.auth.uid in request.resource.data.pessoas) &&
+              request.resource.data.pessoas.size() == resource.data.pessoas.size() - 1 &&
+              resource.data.pessoas.hasAll(request.resource.data.pessoas)
+            )
+          );
+        allow delete: if isMember(turmaId) &&
+          (request.auth.uid == resource.data.autorUid || isOwner(turmaId));
+
+        match /votos/{uid} {
+          allow read: if isMember(turmaId);
+          allow create, update: if isMember(turmaId) &&
+            request.auth.uid == uid &&
+            existsAfter(momentoPath(turmaId, id)) &&
+            isValidMomentoVoto(request.resource.data) &&
+            request.resource.data.criadoEm == request.time;
+          allow delete: if isMember(turmaId) &&
+            (request.auth.uid == uid || isOwner(turmaId));
+        }
+      }
+
+      match /girias/{id} {
+        allow read: if isMember(turmaId);
+        allow create: if isMember(turmaId) &&
+          isValidGiria(request.resource.data) &&
+          request.resource.data.autorUid == request.auth.uid &&
+          request.resource.data.criadoEm == request.time;
+        allow update: if isMember(turmaId) &&
+          isValidGiria(request.resource.data) &&
+          (request.auth.uid == resource.data.autorUid || isOwner(turmaId)) &&
+          areImmutableFieldsUnchanged(['autorUid', 'criadoEm']);
+        allow delete: if isMember(turmaId) &&
+          (request.auth.uid == resource.data.autorUid || isOwner(turmaId));
+
+        match /votos/{uid} {
+          allow read: if isMember(turmaId);
+          allow create: if isMember(turmaId) &&
+            request.auth.uid == uid &&
+            existsAfter(giriaPath(turmaId, id)) &&
+            isValidGiriaVoto(request.resource.data) &&
+            request.resource.data.criadoEm == request.time;
+          allow update: if false;
+          allow delete: if isMember(turmaId) &&
+            (request.auth.uid == uid || isOwner(turmaId));
+        }
+      }
+
+      match /capsulas/{id} {
+        allow read: if isMember(turmaId);
+        allow create: if isMember(turmaId) &&
+          isValidCapsula(request.resource.data) &&
+          request.resource.data.autorUid == request.auth.uid &&
+          request.resource.data.criadoEm == request.time &&
+          request.resource.data.abreEm >= request.time + duration.value(23, 'h') &&
+          request.resource.data.abreEm <= request.time + duration.value(1096, 'd');
+        allow update: if isMember(turmaId) &&
+          isValidCapsula(request.resource.data) &&
+          request.auth.uid == resource.data.autorUid &&
+          request.time < resource.data.abreEm &&
+          areImmutableFieldsUnchanged(['autorUid', 'criadoEm']) &&
+          request.resource.data.abreEm >= resource.data.criadoEm + duration.value(23, 'h') &&
+          request.resource.data.abreEm <= resource.data.criadoEm + duration.value(1096, 'd') &&
+          request.time < request.resource.data.abreEm;
+        allow delete: if isMember(turmaId) &&
+          request.auth.uid == resource.data.autorUid &&
+          request.time < resource.data.abreEm;
+
+        match /conteudo/unico {
+          allow read: if canReadCapsulaConteudo(turmaId, id);
+          allow create: if canCreateCapsulaConteudo(turmaId, id) &&
+            isValidCapsulaConteudo(request.resource.data);
+          allow update: if canWriteCapsulaConteudoBeforeOpen(turmaId, id) &&
+            isValidCapsulaConteudo(request.resource.data);
+          allow delete: if canWriteCapsulaConteudoBeforeOpen(turmaId, id);
+        }
+      }
+
+      match /denuncias/{id} {
+        allow read, delete: if isOwner(turmaId);
+        allow create: if isMember(turmaId) &&
+          isValidDenuncia(request.resource.data) &&
+          request.resource.data.deUid == request.auth.uid &&
+          request.resource.data.criadoEm == request.time;
+        allow update: if false;
+      }
+    }
+
+    // Default deny fallback
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

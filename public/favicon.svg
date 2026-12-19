@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cola Aí">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#6C3BFF" />
+  <rect x="11" y="10" width="42" height="44" rx="9" fill="#FFFBF2" stroke="#14142B" stroke-width="3" transform="rotate(-3 32 32)" />
+  <circle cx="32" cy="27" r="9" fill="#C8F31D" stroke="#14142B" stroke-width="2.5" />
+  <path d="M21 44c3-5 19-5 22 0" fill="none" stroke="#FF4FA3" stroke-width="4" stroke-linecap="round" />
+</svg>
